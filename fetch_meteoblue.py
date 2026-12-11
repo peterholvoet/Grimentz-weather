@@ -75,18 +75,31 @@ def fetch_manual_station():
 
 def fetch_bulletin():
     """Current avalanche bulletin for BULLETIN_REGION, reduced to what the page shows.
-    Never stops the forecast update: returns None if SLF cannot be reached or has no entry."""
-    try:
-        req = urllib.request.Request(BULLETIN_URL, headers={"Accept": "application/json", "User-Agent": "grimentz-dashboard"})
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            data = json.load(resp)
-        for b in data.get("bulletins", []):
-            region = next((r for r in b.get("regions", []) if r.get("regionID") == BULLETIN_REGION), None)
-            if region:
-                return reduce_bulletin(b, region)
-        print(f"No avalanche bulletin found for {BULLETIN_REGION}")
-    except Exception as e:
-        print(f"Avalanche bulletin not available: {type(e).__name__}")
+    Never stops the forecast update: returns None if SLF cannot be reached or has no entry.
+    The file holds every Swiss region (about 2 MB) and SLF's server is sometimes slow, so ask for a
+    compressed copy and try up to three times."""
+    import gzip
+    import time
+    for attempt in range(1, 4):
+        try:
+            req = urllib.request.Request(BULLETIN_URL, headers={
+                "Accept": "application/json", "Accept-Encoding": "gzip", "User-Agent": "grimentz-dashboard"})
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                raw = resp.read()
+                if resp.headers.get("Content-Encoding") == "gzip":
+                    raw = gzip.decompress(raw)
+            data = json.loads(raw)
+            for b in data.get("bulletins", []):
+                region = next((r for r in b.get("regions", []) if r.get("regionID") == BULLETIN_REGION), None)
+                if region:
+                    return reduce_bulletin(b, region)
+            print(f"No avalanche bulletin found for {BULLETIN_REGION}")
+            return None
+        except Exception as e:
+            print(f"Avalanche bulletin attempt {attempt} failed: {type(e).__name__}")
+            if attempt < 3:
+                time.sleep(10 * attempt)
+    print("Avalanche bulletin not available")
     return None
 
 
